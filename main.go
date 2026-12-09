@@ -1,29 +1,39 @@
 package main
 
-/*
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
-	"github.com/go-ego/gpy/phrase"
-	"github.com/go-ego/gse/hmm/pos"
-	"github.com/liuzl/gocc"
-	"log"
-	"regexp"
-	"unicode"
-)
-*/
-import (
-	"fmt"
+	"github.com/go-ego/gpy"
+	"github.com/go-ego/gse"
 	"log"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
-
-	"github.com/go-ego/gpy"
-	"github.com/go-ego/gse"
 )
 
+var seg gse.Segmenter
+
+type Entry struct {
+	Simplified  string            `json:"simplified"`
+	Traditional string            `json:"traditional"`
+	Pinyin      []string          `json:"pinyin"`
+	Definitions map[string]string `json:"definitions"`
+}
+type Dictionary map[string]Entry
+
+var dict Dictionary
+
+//go:embed all_cedict.json
+var cedict []byte
+
 func main() {
+	seg.LoadDictEmbed("zh")
+	if err := json.Unmarshal(cedict, &dict); err != nil {
+		log.Fatal(err)
+	}
 	input := `【文/地球人研究报告】
 
 几天前跟着越野车队去草原玩耍，小姨坐在第二辆车上，听着优雅的音乐、望着前方踩着石子雀跃地带着路的领头车，脑中却总是时不时闪出这样一个场景——
@@ -110,7 +120,7 @@ func main() {
 	divider("")
 	divider("Word")
 	hanzi := "资深"
-	WordParse(hanzi, wordsPath, wordFile, contentName)
+	WordParse(hanzi, wordsPath, wordFile, sentenceFile)
 	divider("")
 	//	HanziParse(input, hanziPath, hanziFile, contentName)
 	//we are not doing Hanzi
@@ -206,15 +216,23 @@ func SentenceParse(input, path, file, contentName string) {
 	//TODO: proof of concept on only one sentence, ContentParse has to concurrently call this function
 	outfile := filepath.Join(path, removeReserved(input), ".md")
 	fmt.Println(outfile)
-	fmt.Printf("Sentence: %s\n", input)
-	var seg gse.Segmenter
-	seg.LoadDictEmbed("zh")
+	fmt.Printf("Sentence: %s\n\n", input)
+
 	res := seg.Cut(input, true)
 	fmt.Print("Spaced Sentence: ")
+	words := ""
 	for i, r := range res {
 		fmt.Printf("%s ", r)
+		var firstRune rune
+		for _, c := range r {
+			firstRune = c
+			break
+		}
+		if unicode.Is(unicode.Han, firstRune) {
+			words += fmt.Sprintf("[[%s]] ", r)
+		}
 		if i == len(res)-1 {
-			fmt.Print("\n")
+			fmt.Print("\n\n")
 		}
 	}
 	fmt.Print("pinyin: ")
@@ -235,8 +253,12 @@ func SentenceParse(input, path, file, contentName string) {
 		}
 		out += " "
 	}
+	out += "\n"
 	fmt.Println(out)
-	fmt.Println("Translation: ")
+	fmt.Print("Translation: \n\n\n\n")
+	fmt.Printf("Words: %s\n\n", words)
+	fmt.Printf("Content: [[%s]]\n", contentName)
+
 }
 func removeReserved(input string) string {
 	reserved := []rune{'<', '>', ':', '"', '/', '\\', '|', '?', '*', '!', '@', '#', '$', '\n', '%', '&', '+', '~', '{', '}', 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
@@ -253,6 +275,111 @@ func removeReserved(input string) string {
 
 	return string(clean)
 }
-func WordParse(input, path, file, contentName string) {
+func WordParse(input, path, file, sentence string) {
+	outfile := filepath.Join(path, removeReserved(input), ".md")
+	fmt.Println(outfile)
 
+	fmt.Printf("Word: %s\n\n", input)
+	pinyins := ""
+	definitions := ""
+	data, ok := dict[input]
+	if !ok {
+
+		fmt.Printf("Pinyin: \n\nDefintion: \n\nSentence: %s\n", sentence)
+	}
+	pinyinLast := len(data.Pinyin) - 1
+	for i, pinyin := range data.Pinyin {
+		pinyins += ConvertNumberedPinyin(pinyin)
+		if i < pinyinLast {
+			pinyins += ", "
+		}
+	}
+	fmt.Printf("Pinyin: %s\n\n", pinyins)
+	defsLast := len(data.Definitions) - 1
+	i := 0
+	for p, def := range data.Definitions {
+		definitions += fmt.Sprintf("\t- %s : %s", ConvertNumberedPinyin(p), def)
+		if i < defsLast {
+			definitions += "\n"
+		}
+		i++
+	}
+	fmt.Printf("Defintion:\n%s\n\n", definitions)
+	fmt.Printf("Sentences: %s\n", sentence)
+}
+
+var toneMap = map[rune][]rune{
+	'a': {'ā', 'á', 'ǎ', 'à', 'a'},
+	'e': {'ē', 'é', 'ě', 'è', 'e'},
+	'i': {'ī', 'í', 'ǐ', 'ì', 'i'},
+	'o': {'ō', 'ó', 'ǒ', 'ò', 'o'},
+	'u': {'ū', 'ú', 'ǔ', 'ù', 'u'},
+	'ü': {'ǖ', 'ǘ', 'ǚ', 'ǜ', 'ü'},
+	'A': {'Ā', 'Á', 'Ǎ', 'À', 'A'},
+	'E': {'Ē', 'É', 'Ě', 'È', 'E'},
+	'I': {'Ī', 'Í', 'Ǐ', 'Ì', 'I'},
+	'O': {'Ō', 'Ó', 'Ǒ', 'Ò', 'O'},
+	'U': {'Ū', 'Ú', 'Ǔ', 'Ù', 'U'},
+	'Ü': {'Ǖ', 'Ǘ', 'Ǚ', 'Ǜ', 'Ü'},
+}
+
+// ConvertNumberedPinyin converts words ending in tone numbers 1-5 to diacritics.
+func ConvertNumberedPinyin(input string) string {
+	// Matches letters (including v, ü, and u:) followed by a tone digit 1-5
+	re := regexp.MustCompile(`(?i)([a-zü:]+)([1-5])`)
+
+	return re.ReplaceAllStringFunc(input, func(match string) string {
+		tone := int(match[len(match)-1] - '1') // Convert '1'-'5' to 0-4 index
+		syllable := match[:len(match)-1]
+
+		// Normalize 'v' and 'u:' to 'ü'
+		syllable = strings.ReplaceAll(syllable, "u:", "ü")
+		syllable = strings.ReplaceAll(syllable, "U:", "Ü")
+		syllable = strings.ReplaceAll(syllable, "v", "ü")
+		syllable = strings.ReplaceAll(syllable, "V", "Ü")
+
+		// Neutral tone (5) requires no diacritic
+		if tone == 4 {
+			return syllable
+		}
+
+		runes := []rune(syllable)
+		targetIdx := findVowelIndex(runes)
+
+		if targetIdx != -1 {
+			if replacements, exists := toneMap[runes[targetIdx]]; exists {
+				runes[targetIdx] = replacements[tone]
+			}
+		}
+
+		return string(runes)
+	})
+}
+
+// findVowelIndex determines which vowel gets the tone mark based on standard Pinyin rules.
+func findVowelIndex(runes []rune) int {
+	lower := []rune(strings.ToLower(string(runes)))
+
+	// Rule 1: 'a' or 'e' always takes the tone mark
+	for i, r := range lower {
+		if r == 'a' || r == 'e' {
+			return i
+		}
+	}
+
+	// Rule 2: In 'ou', 'o' takes the tone mark
+	for i := 0; i < len(lower)-1; i++ {
+		if lower[i] == 'o' && lower[i+1] == 'u' {
+			return i
+		}
+	}
+
+	// Rule 3: Otherwise, the last vowel takes the tone mark
+	for i := len(lower) - 1; i >= 0; i-- {
+		if strings.ContainsRune("iouü", lower[i]) {
+			return i
+		}
+	}
+
+	return -1
 }
