@@ -42,7 +42,7 @@ func main() {
 		log.Fatalf("Got args: %s, need 3. [program] [notes directory] [new content directory]" /*os.Args*/, fakeArgs)
 	}
 
-	//notesBaseDir := fakeArgs[1]  //
+	notesBaseDir := fakeArgs[1]  //
 	newContentDir := fakeArgs[2] //
 	entries, err := os.ReadDir(newContentDir)
 	if err != nil {
@@ -59,33 +59,37 @@ func main() {
 			log.Printf("Failed to read %s: %v", path, err)
 			continue
 		}
+		name := strings.Split(entry.Name(), ".")[0]
 		inputs = append(inputs, map[string]string{
-			entry.Name(): string(content),
+			name: string(content),
 		})
 	}
-	input := inputs[0]["test_blog"] // REMOVE LATER THIS IS FOR TESTING
-	fmt.Println(input)
-	sentenceInput := "你已经是“资深游戏脑”了"
-	contentPath := "contentPath"
-	sentencesPath := "sentencesPath"
-	wordsPath := "wordsPath"
-	contentFile := "contentFile"
-	sentenceFile := "sentenceFile"
-	wordFile := "wordFile"
-	contentName := "contentName"
-	divider("Content")
-	contentRes := ContentParse(input, contentPath, sentencesPath, contentFile, contentName)
-	for _, c := range contentRes {
-		fmt.Printf("%s\n", c)
+	contentPath := filepath.Join(notesBaseDir, "Content")
+	err = os.MkdirAll(contentPath, 0755)
+	if err != nil {
+		log.Fatal(err)
 	}
-	divider("")
-	divider("Sentences")
-	SentenceParse(sentenceInput, sentencesPath, sentenceFile, contentName)
-	divider("")
-	divider("Word")
-	hanzi := "资深"
-	WordParse(hanzi, wordsPath, wordFile, sentenceFile)
-	divider("")
+	sentencesPath := filepath.Join(notesBaseDir, "Sentences")
+	err = os.MkdirAll(sentencesPath, 0755)
+	if err != nil {
+		log.Fatal(err)
+	}
+	wordsPath := filepath.Join(notesBaseDir, "Words")
+	err = os.MkdirAll(wordsPath, 0755)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, input := range inputs {
+		for contentName, content := range input {
+			for _, sentence := range ContentParse(content, contentPath, contentPath, contentName) {
+				for _, word := range SentenceParse(sentence, sentencesPath, contentName) {
+					WordParse(word, wordsPath, sentence)
+				}
+			}
+
+		}
+	}
+
 	//	HanziParse(input, hanziPath, hanziFile, contentName)
 	//we are not doing Hanzi
 
@@ -99,19 +103,20 @@ func divider(s string) {
 	fmt.Printf("\n=================\n%s\n=================\n", s)
 
 }
-func ContentParse(input, path, sentencesPath, file, contentName string) []string {
+func ContentParse(input, path, sentencesPath, contentName string) []string {
 	// TODO: append current content to file, via contentName
 
-	outfile := filepath.Join(path, contentName, ".md")
+	outfile := filepath.Join(path, contentName) + ".md"
 	endPunct := []rune{'。', '.', '!', '?', '？', '！'}
 	pairPunct := []rune{'\'', '"', '《', '‘', '“', '﹏', '“', '‘'}
 	matchPunct := []rune{'\'', '"', '》', '’', '”', '﹏', '”', '’'}
 	lines := strings.Split(input, "\n")
-	output := make([]string, 0, len(lines)*2+5)
-	output = append(output, "# Content")
-	output = append(output, strings.Split(input, "\n")...)
-	output = append(output, []string{"", "", ""}...)
-	output = append(output, "# Notes")
+	file := make([]string, 0, len(lines)*2+5)
+	file = append(file, "# Content")
+	file = append(file, strings.Split(input, "\n")...)
+	file = append(file, []string{"", "", ""}...)
+	file = append(file, "# Notes")
+	output := []string{}
 	sentence := []rune{}
 	matcher := -1
 	for _, i := range input {
@@ -124,12 +129,15 @@ func ContentParse(input, path, sentencesPath, file, contentName string) []string
 				}
 			}
 			if slices.Contains(endPunct, i) && matcher == -1 {
-				if len(sentence) == 0 || !hasHan(sentence) {
-					sentence = append(sentence, i)
+				if len(sentence) <= 1 || !hasHan(sentence) {
+					sentence = []rune{}
+					fmt.Println(string(sentence))
 					continue
 				}
 				sentence = append(sentence, i)
-				output = append(output, fileMD(string(sentence)))
+				ss := string(sentence)
+				output = append(output, ss)
+				file = append(file, fileMD(ss))
 				sentence = []rune{}
 				continue
 			}
@@ -142,13 +150,14 @@ func ContentParse(input, path, sentencesPath, file, contentName string) []string
 		}
 		if i == '\n' {
 			matcher = -1
-			if len(sentence) == 0 || !hasHan(sentence) {
+			if len(sentence) <= 1 || !hasHan(sentence) {
 
 				sentence = []rune{}
 				continue
 			}
-
-			output = append(output, fileMD(string(sentence)))
+			ss := string(sentence)
+			output = append(output, ss)
+			file = append(file, fileMD(ss))
 
 			sentence = []rune{}
 			continue
@@ -156,10 +165,11 @@ func ContentParse(input, path, sentencesPath, file, contentName string) []string
 		sentence = append(sentence, i)
 	}
 
-	// TODO: write to outfile
-
-	fmt.Println(outfile) // remove when we write to outfile
-
+	err := os.WriteFile(outfile, []byte(strings.Join(file, "\n")+"\n"), 0644)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("created %s\n", outfile)
 	return output
 }
 func fileMD(unclean string) string {
@@ -176,17 +186,15 @@ func hasHan(sentence []rune) bool {
 	return false
 }
 
-func SentenceParse(input, path, file, contentName string) {
+func SentenceParse(input, path, contentName string) []string {
 	//TODO: proof of concept on only one sentence, ContentParse has to concurrently call this function
-	outfile := filepath.Join(path, removeReserved(input), ".md")
-	fmt.Println(outfile)
-	fmt.Printf("Sentence: %s\n\n", input)
-
+	outfile := filepath.Join(path, removeReserved(input)) + ".md"
+	file := fmt.Sprintf("Sentence: %s\n\nSpaced Sentence: ", input)
+	output := []string{}
 	res := seg.Cut(input, true)
-	fmt.Print("Spaced Sentence: ")
 	words := ""
 	for i, r := range res {
-		fmt.Printf("%s ", r)
+		file += fmt.Sprintf("%s ", r)
 		var firstRune rune
 		for _, c := range r {
 			firstRune = c
@@ -194,12 +202,12 @@ func SentenceParse(input, path, file, contentName string) {
 		}
 		if unicode.Is(unicode.Han, firstRune) {
 			words += fmt.Sprintf("[[%s]] ", r)
+			output = append(output, r)
 		}
 		if i == len(res)-1 {
-			fmt.Print("\n\n")
+			file += fmt.Sprintf("\n\n")
 		}
 	}
-	fmt.Print("pinyin: ")
 	a := gpy.NewArgs()
 	a.Style = gpy.Tone
 	b := gpy.Pinyin(input, a)
@@ -217,12 +225,14 @@ func SentenceParse(input, path, file, contentName string) {
 		}
 		out += " "
 	}
-	out += "\n"
-	fmt.Println(out)
-	fmt.Print("Translation: \n\n\n\n")
-	fmt.Printf("Words: %s\n\n", words)
-	fmt.Printf("Content: [[%s]]\n", contentName)
+	file += fmt.Sprintf("pinyin: %s\n\nTranslation: \n\n\n\nWords: %s\n\nContent: [[%s]]\n", out, words, contentName)
+	err := os.WriteFile(outfile, []byte(file), 0644)
+	if err != nil {
+		log.Fatal(err)
+	}
 
+	fmt.Printf("created %s\n", outfile)
+	return output
 }
 func removeReserved(input string) string {
 	reserved := []rune{'<', '>', ':', '"', '/', '\\', '|', '?', '*', '!', '@', '#', '$', '\n', '%', '&', '+', '~', '{', '}', 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
@@ -239,17 +249,24 @@ func removeReserved(input string) string {
 
 	return string(clean)
 }
-func WordParse(input, path, file, sentence string) {
-	outfile := filepath.Join(path, removeReserved(input), ".md")
+func WordParse(input, path, sentence string) {
+	outfile := filepath.Join(path, input) + ".md"
+	output := fmt.Sprintf("Word: %s\n\n", input)
 	fmt.Println(outfile)
 
-	fmt.Printf("Word: %s\n\n", input)
 	pinyins := ""
 	definitions := ""
 	data, ok := dict[input]
 	if !ok {
 
-		fmt.Printf("Pinyin: \n\nDefintion: \n\nSentence: %s\n", sentence)
+		output += fmt.Sprintf("Pinyin: \n\nDefintion: \n\nSentence: \n[[%s]]\n", sentence)
+		err := os.WriteFile(outfile, []byte(output), 0644)
+		if err != nil {
+			log.Fatal(err)
+		}
+
+		fmt.Printf("created %s\n", outfile)
+		return
 	}
 	pinyinLast := len(data.Pinyin) - 1
 	for i, pinyin := range data.Pinyin {
@@ -258,18 +275,22 @@ func WordParse(input, path, file, sentence string) {
 			pinyins += ", "
 		}
 	}
-	fmt.Printf("Pinyin: %s\n\n", pinyins)
 	defsLast := len(data.Definitions) - 1
 	i := 0
 	for p, def := range data.Definitions {
-		definitions += fmt.Sprintf("\t- %s : %s", ConvertNumberedPinyin(p), def)
+		definitions += fmt.Sprintf("- %s : %s", ConvertNumberedPinyin(p), def)
 		if i < defsLast {
 			definitions += "\n"
 		}
 		i++
 	}
-	fmt.Printf("Defintion:\n%s\n\n", definitions)
-	fmt.Printf("Sentences: %s\n", sentence)
+	output += fmt.Sprintf("Pinyin: %s\n\nDefintion:\n%s\n\nSentences: \n[[%s]]\n", pinyins, definitions, sentence)
+	err := os.WriteFile(outfile, []byte(output), 0644)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Printf("created %s\n", outfile)
 }
 
 var toneMap = map[rune][]rune{
