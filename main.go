@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -36,33 +37,16 @@ func main() {
 	if err := json.Unmarshal(cedict, &dict); err != nil {
 		log.Fatal(err)
 	}
-	fakeArgs := /*os.Args*/ []string{"mcm2ma", "./Notes/", "./New Content/"} // This should be a value from commandline arguments for now it is hard coded
 	// this even simulates the offset
-	if /*len(os.Args)*/ len(fakeArgs) < 3 {
-		log.Fatalf("Got args: %s, need 3. [program] [notes directory] [new content directory]" /*os.Args*/, fakeArgs)
+	if len(os.Args) < 3 {
+		log.Fatalf("Got args: %s, need 3. [program] [notes directory] [new content directory]", os.Args)
 	}
 
-	notesBaseDir := fakeArgs[1]  //
-	newContentDir := fakeArgs[2] //
+	notesBaseDir := os.Args[1]
+	newContentDir := os.Args[2]
 	entries, err := os.ReadDir(newContentDir)
 	if err != nil {
 		log.Fatal(err)
-	}
-	var inputs []map[string]string
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".txt") {
-			continue
-		}
-		path := filepath.Join(newContentDir, entry.Name())
-		content, err := os.ReadFile(path)
-		if err != nil {
-			log.Printf("Failed to read %s: %v", path, err)
-			continue
-		}
-		name := strings.Split(entry.Name(), ".")[0]
-		inputs = append(inputs, map[string]string{
-			name: string(content),
-		})
 	}
 	contentPath := filepath.Join(notesBaseDir, "Content")
 	err = os.MkdirAll(contentPath, 0755)
@@ -79,10 +63,98 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	var inputs []map[string]string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".txt") {
+			continue
+		}
+		path := filepath.Join(newContentDir, entry.Name())
+		content, err := os.ReadFile(path)
+		if err != nil {
+			log.Printf("Failed to read %s: %v", path, err)
+			continue
+		}
+
+		name := strings.Split(entry.Name(), ".")[0]
+		preExist := filepath.Join(contentPath, name) + ".md"
+		info, err := os.Stat(preExist)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Printf("Encountered following error when working with file '%s' and therefore skipping file: %v\n", entry.Name(), err)
+			continue
+		}
+		if !info.IsDir() {
+			fmt.Printf("Found existing markdown file for text file '%s' Skipping file\n", entry.Name())
+			continue
+		}
+		inputs = append(inputs, map[string]string{
+			name: string(content),
+		})
+	}
+	wordData := []string{}
+	sentenceData := []string{}
+	//contentData := []string{}
+	//Read Old Information
+	/*jump, bail := loadData(contentPath, &contentData)
+	if bail {
+		return
+	}
+	if jump {
+		goto Write
+	}*/
+	jump, bail := loadData(sentencesPath, &sentenceData)
+	if bail {
+		return
+	}
+	if jump {
+		goto Write
+	}
+	_, bail = loadData(wordsPath, &wordData)
+	if bail {
+		return
+	}
+Write:
+	//Write New information
 	for _, input := range inputs {
 		for contentName, content := range input {
-			for _, sentence := range ContentParse(content, contentPath, contentPath, contentName) {
-				for _, word := range SentenceParse(sentence, sentencesPath, contentName) {
+
+			for _, sentenceO := range ContentParse(content, contentPath, contentPath, contentName) {
+				sentence := removeReserved(sentenceO)
+				if slices.Contains(sentenceData, sentence) {
+					//z := filepath.Join(sentencesPath, removeReserved(sentence)) + ".md"
+					f, err := os.OpenFile(filepath.Join(sentencesPath, sentence)+".md", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+					if err != nil {
+						log.Fatal(err)
+					}
+
+					if _, err := f.WriteString(fmt.Sprintf("[[%s]] \n", contentName)); err != nil {
+						log.Fatal(err)
+					}
+					f.Close()
+					//fmt.Printf("Modified: %s", z)
+					continue
+				}
+				sentenceData = append(sentenceData, sentence)
+				currentSentence := []string{}
+				//only SentenceParse requires the original sentence to keep punctuation in the original sentence and not change meaning
+				for _, word := range SentenceParse(sentenceO, sentencesPath, contentName) {
+					if slices.Contains(wordData, word) && !slices.Contains(currentSentence, word) {
+						currentSentence = append(currentSentence, word)
+						//z := filepath.Join(wordsPath, word) + ".md"
+						f, err := os.OpenFile(filepath.Join(wordsPath, word)+".md", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+						if err != nil {
+							log.Fatal(err)
+						}
+
+						// Append text to the file
+						if _, err := f.WriteString(fmt.Sprintf("[[%s]] \n", sentence)); err != nil {
+							log.Fatal(err)
+						}
+						//fmt.Printf("Modified: %s", z)
+						f.Close()
+						continue
+					}
+					currentSentence = append(currentSentence, word)
+					wordData = append(wordData, word)
 					WordParse(word, wordsPath, sentence)
 				}
 			}
@@ -94,7 +166,41 @@ func main() {
 	//we are not doing Hanzi
 
 }
+func loadData(path string, data *[]string) (bool, bool) {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		var write string
+	Loop:
+		log.Printf("Trying to check for notes in '%s' We have encountered the following error: %v\n", path, err)
+		fmt.Print("We can skip checking for pre-existing notes, but all old notes will be completely overwritten\n Continue? y/n\n")
+		_, e := fmt.Scanln(&write)
+		valid := []string{"y", "n", "Y", "N"}
+		if e != nil {
+			fmt.Println("Invalid input: ", err)
+			goto Loop
+		}
+		if !slices.Contains(valid, write) {
+			fmt.Println("Invalid input: ", write)
+			goto Loop
+		}
+		if write == "y" || write == "Y" {
+			return true, false
+		} else {
+			fmt.Println("Quiting without making notes")
+			return false, true
+		}
+	}
 
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".md") {
+			continue
+		}
+		name := strings.Split(entry.Name(), ".")[0]
+		*data = append(*data, name)
+	}
+	return true, true
+
+}
 func divider(s string) {
 	if s == "" {
 		fmt.Printf("\n=================\nEND")
@@ -136,8 +242,18 @@ func ContentParse(input, path, sentencesPath, contentName string) []string {
 				}
 				sentence = append(sentence, i)
 				ss := string(sentence)
-				output = append(output, ss)
-				file = append(file, fileMD(ss))
+				canAdd := true
+				for _, o := range output {
+					temp := []rune(o)
+					if slices.Equal(temp, sentence) {
+						canAdd = false
+						break
+					}
+				}
+				if canAdd {
+					output = append(output, ss)
+					file = append(file, fileMD(ss))
+				}
 				sentence = []rune{}
 				continue
 			}
@@ -148,7 +264,7 @@ func ContentParse(input, path, sentencesPath, contentName string) []string {
 				}
 			}
 		}
-		if i == '\n' {
+		if i == '\n' || i == '\r' {
 			matcher = -1
 			if len(sentence) <= 1 || !hasHan(sentence) {
 
@@ -169,7 +285,7 @@ func ContentParse(input, path, sentencesPath, contentName string) []string {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("created %s\n", outfile)
+	//fmt.Printf("created %s\n", outfile)
 	return output
 }
 func fileMD(unclean string) string {
@@ -231,11 +347,11 @@ func SentenceParse(input, path, contentName string) []string {
 		log.Fatal(err)
 	}
 
-	fmt.Printf("created %s\n", outfile)
+	//fmt.Printf("created %s\n", outfile)
 	return output
 }
 func removeReserved(input string) string {
-	reserved := []rune{'<', '>', ':', '"', '/', '\\', '|', '?', '*', '!', '@', '#', '$', '\n', '%', '&', '+', '~', '{', '}', 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
+	reserved := []rune{'<', '\r', '>', '[', ']', ':', '"', '/', '\\', '|', '?', '*', '!', '@', '#', '$', '\n', '%', '&', '+', '~', '{', '}', 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
 	const magicNumber = 120 // this is currently a magic number in all sincerity
 	clean := make([]rune, 0, magicNumber)
 	for _, i := range input {
@@ -252,7 +368,7 @@ func removeReserved(input string) string {
 func WordParse(input, path, sentence string) {
 	outfile := filepath.Join(path, input) + ".md"
 	output := fmt.Sprintf("Word: %s\n\n", input)
-	fmt.Println(outfile)
+	//fmt.Println(outfile)
 
 	pinyins := ""
 	definitions := ""
@@ -265,7 +381,7 @@ func WordParse(input, path, sentence string) {
 			log.Fatal(err)
 		}
 
-		fmt.Printf("created %s\n", outfile)
+		//fmt.Printf("created %s\n", outfile)
 		return
 	}
 	pinyinLast := len(data.Pinyin) - 1
@@ -290,7 +406,7 @@ func WordParse(input, path, sentence string) {
 		log.Fatal(err)
 	}
 
-	fmt.Printf("created %s\n", outfile)
+	//fmt.Printf("created %s\n", outfile)
 }
 
 var toneMap = map[rune][]rune{

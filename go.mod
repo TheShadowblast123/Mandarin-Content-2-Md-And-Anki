@@ -1,4 +1,4 @@
-module Mandarin-Content-2-Md-And-Anki
+module mc2m
 
 go 1.24.2
 
