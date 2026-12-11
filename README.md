@@ -1,4 +1,4 @@
-# mcm2m — Mandarin Content 2 Markdown
+# mc2m — Mandarin Content 2 Markdown
 
 A small terminal-based Go tool that turns Chinese (`.txt`) files into **Obsidian**'s syntax style, wiki‑link Markdown notes for language study (`[[…]]`).
 
@@ -19,7 +19,7 @@ mc2m [notes-directory] [new-content-directory]
 - notes-directory: where markdown notes will be outputted
 - new-content-directory: where .txt files will be searched for
 ## Example 
-./mcm2m ./Notes ./New\ Content
+./mc2m ./Notes ./New\ Content
 
 * Note: use a markdown renderer like Obsidian or Logseq
 
@@ -91,7 +91,7 @@ image example of notes sorced from [wikipedia](https://zh.wikipedia.org/wiki/%E7
 ## Build
 
 ```sh
-go build -o mcm2m .
+go build -o mc2m .
 ```
  * note: files are necessary as given. If you have a better dictionary, either edit the embed or rename it the same as all_cedict.json
 ** Missing‑directory prompt: if Sentences/ or Words/ doesn't exist, loadData asks on stdin whether to proceed (which will overwrite existing notes) or quit. **
