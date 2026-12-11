@@ -1,6 +1,6 @@
 # mc2m — Mandarin Content 2 Markdown
 
-A small terminal-based Go tool that turns Chinese (`.txt`) files into **Obsidian**'s syntax style, wiki‑link Markdown notes for language study (`[[…]]`).
+A small terminal-based Go tool that turns Chinese (`.txt`) files into **Obsidian**'s syntax style, wiki‑link Markdown notes for language study `[[…]]`.
 
 Given a folder of Chinese text files, it produces three folders of notes:
 
