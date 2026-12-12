@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/go-ego/gpy"
+	"github.com/go-ego/gse"
 	"log"
 	"os"
 	"path/filepath"
@@ -12,9 +14,6 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-
-	"github.com/go-ego/gpy"
-	"github.com/go-ego/gse"
 )
 
 var seg gse.Segmenter
@@ -46,21 +45,25 @@ func main() {
 	newContentDir := os.Args[2]
 	entries, err := os.ReadDir(newContentDir)
 	if err != nil {
+		fmt.Println("Ran into the following error and cannot continue")
 		log.Fatal(err)
 	}
 	contentPath := filepath.Join(notesBaseDir, "Content")
 	err = os.MkdirAll(contentPath, 0755)
 	if err != nil {
+		fmt.Println("Ran into the following error and cannot continue")
 		log.Fatal(err)
 	}
 	sentencesPath := filepath.Join(notesBaseDir, "Sentences")
 	err = os.MkdirAll(sentencesPath, 0755)
 	if err != nil {
+		fmt.Println("Ran into the following error and cannot continue")
 		log.Fatal(err)
 	}
 	wordsPath := filepath.Join(notesBaseDir, "Words")
 	err = os.MkdirAll(wordsPath, 0755)
 	if err != nil {
+		fmt.Println("Ran into the following error and cannot continue")
 		log.Fatal(err)
 	}
 	var inputs []map[string]string
@@ -74,22 +77,18 @@ func main() {
 			log.Printf("Failed to read %s: %v", path, err)
 			continue
 		}
-
 		name := strings.Split(entry.Name(), ".")[0]
 		preExist := filepath.Join(contentPath, name) + ".md"
-		info, err := os.Stat(preExist)
+		_, err = os.Stat(preExist)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			fmt.Printf("Encountered following error when working with file '%s' and therefore skipping file: %v\n", entry.Name(), err)
-			continue
-		}
-		if !info.IsDir() {
-			fmt.Printf("Found existing markdown file for text file '%s' Skipping file\n", entry.Name())
 			continue
 		}
 		inputs = append(inputs, map[string]string{
 			name: string(content),
 		})
 	}
+	fmt.Println(len(inputs))
 	wordData := []string{}
 	sentenceData := []string{}
 	//contentData := []string{}
@@ -103,6 +102,7 @@ func main() {
 	}*/
 	jump, bail := loadData(sentencesPath, &sentenceData)
 	if bail {
+		fmt.Println("bailed sentences")
 		return
 	}
 	if jump {
@@ -110,47 +110,48 @@ func main() {
 	}
 	_, bail = loadData(wordsPath, &wordData)
 	if bail {
+		fmt.Println("bailed words")
 		return
 	}
 Write:
 	//Write New information
 	for _, input := range inputs {
 		for contentName, content := range input {
-
-			for _, sentenceO := range ContentParse(content, contentPath, contentPath, contentName) {
+			fmt.Println(contentName)
+			for _, sentenceO := range ContentParse(content, contentPath, contentName) {
 				sentence := removeReserved(sentenceO)
 				if slices.Contains(sentenceData, sentence) {
-					//z := filepath.Join(sentencesPath, removeReserved(sentence)) + ".md"
 					f, err := os.OpenFile(filepath.Join(sentencesPath, sentence)+".md", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+					defer f.Close()
 					if err != nil {
-						log.Fatal(err)
+						fmt.Println(err)
+						continue
 					}
-
 					if _, err := f.WriteString(fmt.Sprintf("[[%s]] \n", contentName)); err != nil {
-						log.Fatal(err)
+						fmt.Println(err)
+						continue
 					}
-					f.Close()
-					//fmt.Printf("Modified: %s", z)
 					continue
 				}
 				sentenceData = append(sentenceData, sentence)
 				currentSentence := []string{}
 				//only SentenceParse requires the original sentence to keep punctuation in the original sentence and not change meaning
 				for _, word := range SentenceParse(sentenceO, sentencesPath, contentName) {
-					if slices.Contains(wordData, word) && !slices.Contains(currentSentence, word) {
+					if slices.Contains(currentSentence, word) {
+						continue
+					}
+					if slices.Contains(wordData, word) {
 						currentSentence = append(currentSentence, word)
-						//z := filepath.Join(wordsPath, word) + ".md"
 						f, err := os.OpenFile(filepath.Join(wordsPath, word)+".md", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+						defer f.Close()
 						if err != nil {
-							log.Fatal(err)
+							fmt.Println(err)
+							continue
 						}
-
-						// Append text to the file
 						if _, err := f.WriteString(fmt.Sprintf("[[%s]] \n", sentence)); err != nil {
-							log.Fatal(err)
+							fmt.Println(err)
+							continue
 						}
-						//fmt.Printf("Modified: %s", z)
-						f.Close()
 						continue
 					}
 					currentSentence = append(currentSentence, word)
@@ -158,13 +159,8 @@ Write:
 					WordParse(word, wordsPath, sentence)
 				}
 			}
-
 		}
 	}
-
-	//	HanziParse(input, hanziPath, hanziFile, contentName)
-	//we are not doing Hanzi
-
 }
 func loadData(path string, data *[]string) (bool, bool) {
 	entries, err := os.ReadDir(path)
@@ -190,7 +186,6 @@ func loadData(path string, data *[]string) (bool, bool) {
 			return false, true
 		}
 	}
-
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".md") {
 			continue
@@ -198,8 +193,7 @@ func loadData(path string, data *[]string) (bool, bool) {
 		name := strings.Split(entry.Name(), ".")[0]
 		*data = append(*data, name)
 	}
-	return true, true
-
+	return true, false
 }
 func divider(s string) {
 	if s == "" {
@@ -207,9 +201,8 @@ func divider(s string) {
 		return
 	}
 	fmt.Printf("\n=================\n%s\n=================\n", s)
-
 }
-func ContentParse(input, path, sentencesPath, contentName string) []string {
+func ContentParse(input, path, contentName string) []string {
 	// TODO: append current content to file, via contentName
 
 	outfile := filepath.Join(path, contentName) + ".md"
@@ -283,7 +276,7 @@ func ContentParse(input, path, sentencesPath, contentName string) []string {
 
 	err := os.WriteFile(outfile, []byte(strings.Join(file, "\n")+"\n"), 0644)
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
 	}
 	//fmt.Printf("created %s\n", outfile)
 	return output
@@ -309,7 +302,11 @@ func SentenceParse(input, path, contentName string) []string {
 	output := []string{}
 	res := seg.Cut(input, true)
 	words := ""
+	a := gpy.NewArgs()
+	a.Style = gpy.Tone
+	out := ""
 	for i, r := range res {
+
 		file += fmt.Sprintf("%s ", r)
 		var firstRune rune
 		for _, c := range r {
@@ -323,28 +320,25 @@ func SentenceParse(input, path, contentName string) []string {
 		if i == len(res)-1 {
 			file += fmt.Sprintf("\n\n")
 		}
-	}
-	a := gpy.NewArgs()
-	a.Style = gpy.Tone
-	b := gpy.Pinyin(input, a)
-	out := ""
-	length := len(b) - 1
-	for j, c := range b {
-		for i, d := range c {
-			if i > 0 {
-				out += "/"
+		b := gpy.Pinyin(r, a)
+		length := len(b) - 1
+		for j, c := range b {
+			for i, d := range c {
+				if i > 0 {
+					out += "/"
+				}
+				out += d
 			}
-			out += d
+			if j == length {
+				out += " "
+				break
+			}
 		}
-		if j == length {
-			break
-		}
-		out += " "
 	}
 	file += fmt.Sprintf("pinyin: %s\n\nTranslation: \n\n\n\nWords: %s\n\nContent: [[%s]]\n", out, words, contentName)
 	err := os.WriteFile(outfile, []byte(file), 0644)
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
 	}
 
 	//fmt.Printf("created %s\n", outfile)
@@ -378,7 +372,7 @@ func WordParse(input, path, sentence string) {
 		output += fmt.Sprintf("Pinyin: \n\nDefintion: \n\nSentence: \n[[%s]]\n", sentence)
 		err := os.WriteFile(outfile, []byte(output), 0644)
 		if err != nil {
-			log.Fatal(err)
+			fmt.Println(err)
 		}
 
 		//fmt.Printf("created %s\n", outfile)
@@ -403,7 +397,7 @@ func WordParse(input, path, sentence string) {
 	output += fmt.Sprintf("Pinyin: %s\n\nDefintion:\n%s\n\nSentences: \n[[%s]]\n", pinyins, definitions, sentence)
 	err := os.WriteFile(outfile, []byte(output), 0644)
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
 	}
 
 	//fmt.Printf("created %s\n", outfile)
